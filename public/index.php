@@ -62,6 +62,10 @@ $initialLayout = in_array($rawLayout, $validLayouts, true) ? $rawLayout : 'list'
 // 'today' ist der Legacy-Alias, den readInitialRouteFromUrl() ebenfalls kennt.
 $requestedScreen = $_GET['screen'] ?? $_GET['view'] ?? '';
 $startsInJournal = is_string($requestedScreen) && ($requestedScreen === 'journal' || $requestedScreen === 'today');
+$captureCategories = $startsInJournal ? [] : array_map(
+    static fn (array $category): array => array_intersect_key($category, array_flip(['id', 'name', 'type', 'is_hidden'])),
+    loadUserCategories($db, $userId)
+);
 
 // Agenda-Items schon serverseitig rendern. Kaemen sie erst per fetch nach, waechst
 // die Agenda-Card beim Befuellen und schiebt die Notiz-Card darunter nach unten.
@@ -224,7 +228,7 @@ $clientWebSocketUrl = is_string($clientWebSocketUrl) ? trim($clientWebSocketUrl)
                            inputmode="url" autocomplete="off" autocorrect="off"
                            class="url-import-input" aria-label="<?= t('item.url_label') ?>">
                 </div>
-                <span class="disk-free-display" id="diskFreeDisplay" hidden></span>
+                <span class="disk-free-display" id="diskFreeDisplay"></span>
             </div>
             <input type="text" id="quantityInput" name="quantity"
                    placeholder="<?= t('item.quantity') ?>" aria-label="<?= t('item.quantity') ?>" maxlength="40" autocomplete="off" enterkeyhint="done">
@@ -242,6 +246,57 @@ $clientWebSocketUrl = is_string($clientWebSocketUrl) ? trim($clientWebSocketUrl)
             <span class="drop-zone-label"><?= t('item.drop_image') ?></span>
         </div>
     </section>
+    <?php if ($captureCategories !== []): ?>
+    <script>
+        // Match the device's last category before the async app boot lays out the form.
+        (() => {
+            const categories = <?= json_encode($captureCategories, JSON_HEX_TAG | JSON_INVALID_UTF8_SUBSTITUTE) ?>;
+            const visible = categories.filter(category => category.is_hidden === 0);
+            let preferredId = <?= json_encode($userPreferences['last_category_id']) ?>;
+            try {
+                const preferences = JSON.parse(localStorage.getItem('ankerkladde_local_prefs'));
+                if (preferences && Object.hasOwn(preferences, 'last_category_id')) preferredId = preferences.last_category_id;
+            } catch { /* use the server preference */ }
+
+            const category = visible.find(entry => entry.id === Number(preferredId)) ?? visible[0] ?? categories[0];
+            const type = category.type;
+            const shopping = type === 'list_quantity';
+            const quickAdd = shopping || type === 'list_due_date';
+            const image = type === 'images';
+            const upload = image || type === 'files';
+            const byId = id => document.getElementById(id);
+            const strings = window.__i18n;
+            const input = byId('itemInput');
+
+            byId('categoryTitle').textContent = category.name;
+            byId('itemForm').classList.toggle('is-quick-add', quickAdd);
+            byId('quantityInput').style.display = 'none';
+            byId('linkDescriptionInput').hidden = type !== 'links';
+            byId('itemSubmitBtn').hidden = quickAdd || upload;
+            byId('manualAddBtn').hidden = !quickAdd;
+            byId('scanAddBtn').hidden = byId('scanAddBtn').hidden || !shopping;
+            byId('scanShoppingBtn').hidden = byId('scanShoppingBtn').hidden || !shopping;
+            byId('fileInputGroup').hidden = !upload;
+            byId('uploadModeToggle').hidden = type !== 'files';
+            byId('cameraBtn').hidden = !image;
+            byId('dropZone').hidden = !upload;
+            input.required = !upload;
+            if (quickAdd) {
+                input.placeholder = strings[shopping ? 'quick_add.shopping_placeholder' : 'quick_add.placeholder'];
+                input.setAttribute('aria-label', strings['quick_add.aria_label']);
+            } else if (upload) {
+                input.placeholder = 'Titel optional...';
+                input.setAttribute('aria-label', 'Titel optional');
+                byId('filePickerButton').textContent = strings[image ? 'item.choose_image' : 'item.choose_file'];
+                if (image) byId('fileInput').accept = 'image/*';
+                byId('dropZone').firstElementChild.textContent = strings[image ? 'item.drop_image' : 'item.drop_file'];
+            } else if (type === 'notes') {
+                input.placeholder = strings['editor.title_placeholder'];
+                input.setAttribute('aria-label', input.placeholder.replace(/\.{3}$/, ''));
+            }
+        })();
+    </script>
+    <?php endif; ?>
 
     <main class="list-area">
         <div class="list-swipe-stage" id="listSwipeStage"<?= $startsInJournal ? ' hidden' : '' ?>>

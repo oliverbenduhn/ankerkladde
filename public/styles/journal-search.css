@@ -178,6 +178,11 @@
     margin-bottom: 0.75rem;
 }
 
+/* Apply the refreshed agenda underneath the editor before revealing it. */
+.app.item-editor-open #journalView {
+    visibility: hidden;
+}
+
 .journal-agenda-columns {
     display: grid;
     grid-template-columns: minmax(0, 52fr) minmax(0, 48fr);

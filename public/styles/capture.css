@@ -152,6 +152,9 @@
     flex-shrink: 0;
     color: var(--text-muted);
     font-size: 0.75rem;
+    line-height: 1.5;
+    min-block-size: 1.5em;
+    min-inline-size: 7em;
     white-space: nowrap;
 }
 

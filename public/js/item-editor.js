@@ -18,6 +18,7 @@ import {
     itemCreateBtn,
     itemDateInput,
     itemDueDateSection,
+    itemEditorBack,
     itemEditorBody,
     itemEditorEl,
     itemNoteInput,
@@ -406,6 +407,7 @@ export function createItemEditorController(deps) {
             itemCreateBtn.hidden = true;
             itemCreateBtn.disabled = false;
         }
+        if (itemEditorBack) itemEditorBack.disabled = false;
         if (itemSaveBtn) {
             itemSaveBtn.hidden = true;
             itemSaveBtn.disabled = false;
@@ -419,7 +421,7 @@ export function createItemEditorController(deps) {
     }
 
     async function createItem() {
-        if (!isCreating) return;
+        if (!isCreating || itemCreateBtn?.disabled) return;
         const name = itemTitleInput?.value.trim() || '';
         if (name === '') {
             setMessage(t('error.item_name_required'), true);
@@ -442,19 +444,21 @@ export function createItemEditorController(deps) {
         });
 
         if (itemCreateBtn) itemCreateBtn.disabled = true;
+        if (itemEditorBack) itemEditorBack.disabled = true;
         try {
             await api('add', { method: 'POST', body });
             itemsController.invalidateCategoryCache(categoryId);
             state.editDraft = emptyDraft();
+            const fromJournal = sourceScreen === 'journal';
+            if (fromJournal) await refreshOpenJournal?.();
             hideEditor();
-            if (sourceScreen === 'journal') {
-                await refreshOpenJournal?.();
-            } else if (Number(state.categoryId) === categoryId) {
+            if (!fromJournal && Number(state.categoryId) === categoryId) {
                 await itemsController.loadItems(undefined, { useCache: false });
             }
             setMessage(t('msg.item_added'));
         } catch (error) {
             if (itemCreateBtn) itemCreateBtn.disabled = false;
+            if (itemEditorBack) itemEditorBack.disabled = false;
             setMessage(error instanceof Error ? error.message : t('error.item_name_required'), true);
         }
     }
@@ -636,6 +640,7 @@ export function createItemEditorController(deps) {
 
     async function closeItemEditor() {
         if (isCreating) {
+            if (itemCreateBtn?.disabled) return;
             if (isCreateDirty() && !window.confirm(t('todo.discard_confirm'))) return;
             // Create-Draft ist reiner Speicherzustand — den persistierten
             // Inline-Entwurf eines anderen Items darf er nicht mitloeschen.

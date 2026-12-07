@@ -1,5 +1,5 @@
 import { t } from './i18n.js';
-import { getAvailableLayouts, getCurrentCategory, getCurrentType, getTypeConfig, isAttachmentCategory, state } from './state.js';
+import { getAvailableLayouts, getCurrentCategory, getTypeConfig, isAttachmentCategory, state } from './state.js';
 import {
     cameraBtn,
     categoryTitleEl,
@@ -209,8 +209,10 @@ export function createAppUiController(deps = {}) {
     }
 
     function updateUploadUi() {
-        const type = getCurrentType();
         const category = getCurrentCategory();
+        // The first-paint form already reflects the saved category during boot.
+        if (!category) return;
+        const { type } = category;
         const uploadCategory = isAttachmentCategory(type);
         const imageCategory = type === 'images';
         const barcodeCategory = type === 'list_quantity';
@@ -268,10 +270,9 @@ export function createAppUiController(deps = {}) {
             }
         }
         if (diskFreeEl) {
-            diskFreeEl.hidden = !uploadCategory || state.diskFreeBytes === null;
-            if (!diskFreeEl.hidden) {
-                diskFreeEl.textContent = formatBytes(state.diskFreeBytes) + ' frei';
-            }
+            diskFreeEl.textContent = uploadCategory && state.diskFreeBytes !== null
+                ? formatBytes(state.diskFreeBytes) + ' frei'
+                : '';
         }
 
         updateFilePickerLabel();
