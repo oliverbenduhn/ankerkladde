@@ -1150,17 +1150,27 @@ select:disabled,
 
 /* Final responsive override: keep primary actions visible and secondary tools named. */
 @media (max-width: 39.99rem) {
+    .app-header .app-title-group {
+        padding-inline-end: 0;
+    }
+
     .app-header .header-actions {
         display: grid;
-        grid-template-columns: repeat(4, minmax(2.75rem, 1fr));
+        grid-template-columns: none;
+        grid-auto-flow: column;
+        grid-auto-columns: minmax(0, 1fr);
         position: relative;
         width: 100%;
         overflow: visible;
     }
 
+    .header-actions > .header-icon-btn {
+        width: 100%;
+        min-width: 0;
+    }
+
     .app-header .header-actions .btn-settings {
         position: static;
-        width: auto;
         order: 100;
     }
 
@@ -1172,6 +1182,7 @@ select:disabled,
     .header-more > summary {
         display: flex;
         width: 100%;
+        min-width: 0;
         list-style: none;
         cursor: pointer;
     }
@@ -1209,5 +1220,17 @@ select:disabled,
     .header-more-panel .header-action-text {
         display: inline;
         font-size: var(--text-sm);
+    }
+
+    .section-tabs {
+        scroll-snap-type: x proximity;
+        scroll-padding-inline: var(--space-sm);
+    }
+
+    .section-tabs .section-tab {
+        flex: 1 0 3rem;
+        min-width: 3rem;
+        padding-inline: var(--space-2xs);
+        scroll-snap-align: start;
     }
 }

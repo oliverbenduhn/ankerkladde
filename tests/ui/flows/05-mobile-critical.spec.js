@@ -12,6 +12,32 @@ const {
 } = require('../helpers/ux');
 
 test.describe('FLOW 5 — Mobile Critical Path', () => {
+  test('Einkaufsfortschritt und Schnellaktionen passen auf 320 CSS-Pixel in eine Zeile', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'mobile');
+    await page.setViewportSize({ width: 320, height: 720 });
+    await login(page);
+    await page.getByRole('button', { name: 'Einkauf', exact: true }).tap();
+    const app = page.locator('#app');
+    if (await app.getAttribute('data-mode') !== 'view') {
+      await page.locator('#modeChip').tap();
+    }
+    await expect(app).toHaveAttribute('data-mode', 'view');
+    await expect(page.locator('#progress')).toBeVisible();
+
+    const actions = page.locator('.header-actions');
+    const actionBounds = await actions.locator(
+      '#progress, #searchBtn, #journalBtn, summary, .btn-settings'
+    ).evaluateAll(elements => elements.map(element => {
+      const { left, right, top, bottom } = element.getBoundingClientRect();
+      return { left, right, centerY: (top + bottom) / 2 };
+    }));
+    for (const { left, right, centerY } of actionBounds) {
+      expect(left).toBeGreaterThanOrEqual(0);
+      expect(right).toBeLessThanOrEqual(320);
+      expect(centerY).toBeCloseTo(actionBounds[0].centerY, 0);
+    }
+  });
+
   test('responsive Werkzeuge erreichbar, Overlays schließbar, Touch-Targets ok', async ({ page }, testInfo) => {
     test.setTimeout(60_000);
     await attachClsListener(page);
