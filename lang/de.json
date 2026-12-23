@@ -9,6 +9,8 @@
     "ui.show_conflicts": "Konflikte anzeigen",
     "ui.toggle_tabs": "Kategorienleiste ein-/ausblenden",
     "ui.scan_product": "Produktinfos per Scan öffnen",
+    "search.loading": "Suche läuft …",
+    "search.failed": "Suche fehlgeschlagen.",
     "ui.search": "Suchen",
     "ui.ai_assistant": "KI-Assistent",
     "ui.clarify_with_ai": "Mit KI klären",

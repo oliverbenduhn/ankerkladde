@@ -1,5 +1,5 @@
 import { api, normalizeItem, persistPreferences } from './api.js';
-import { LOCAL_PREF_KEYS, state } from './state.js';
+import { createSearchState, LOCAL_PREF_KEYS, state } from './state.js';
 import { appEl, searchBar, searchBtn, searchInput } from './ui.js';
 import { markDraftServerDeleted } from './draft-persistence.js';
 import { rebaseItemDraft, resolveItemConflict } from './item-content-conflict.js';
@@ -291,8 +291,10 @@ export function createItemsController(deps) {
         });
     }
 
+    let searchTimer;
+
     function openSearch() {
-        state.search.open = true;
+        if (!state.search.open) state.search = createSearchState('idle');
         appEl.classList.add('is-searching');
         searchBar?.removeAttribute('hidden');
         searchBtn?.classList.add('is-active');
@@ -304,30 +306,38 @@ export function createItemsController(deps) {
     }
 
     function closeSearch() {
-        state.search = { open: false, query: '', results: [] };
+        clearTimeout(searchTimer);
+        state.search = createSearchState();
         appEl.classList.remove('is-searching');
         searchBar?.setAttribute('hidden', '');
         searchBtn?.classList.remove('is-active');
         renderItems();
     }
 
-    async function doSearch(query) {
-        state.search.query = query;
-        if (state.search.open) {
-            navigation.replaceCurrentHistoryState({ screen: 'search', query: state.search.query });
-        }
+    function doSearch(query, { debounce = false } = {}) {
+        if (!state.search.open) return;
+        clearTimeout(searchTimer);
+        // Each input owns its timer and response, even for repeated identical queries.
+        const search = createSearchState(query.trim().length < 2 ? 'idle' : 'waiting', query);
+        state.search = search;
+        navigation.replaceCurrentHistoryState({ screen: 'search', query });
+        renderItems();
+        if (search.phase === 'idle') return;
+        if (debounce) searchTimer = setTimeout(() => void loadSearchResults(search), 300);
+        else void loadSearchResults(search);
+    }
 
-        if (query.trim().length < 2) {
-            state.search.results = [];
-            renderItems();
-            return;
-        }
-
+    async function loadSearchResults(search) {
+        if (state.search !== search) return;
+        search.phase = 'loading';
         try {
-            const payload = await api(`search&q=${encodeURIComponent(query.trim())}`);
-            state.search.results = Array.isArray(payload.items) ? payload.items.map(normalizeItem) : [];
+            const payload = await api(`search&q=${encodeURIComponent(search.query.trim())}`);
+            if (state.search !== search) return;
+            search.results = Array.isArray(payload.items) ? payload.items.map(normalizeItem) : [];
+            search.phase = 'ready';
         } catch (error) {
-            state.search.results = [];
+            if (state.search !== search) return;
+            search.phase = 'failed';
             setMessage(error instanceof Error ? error.message : 'Suche fehlgeschlagen.', true);
         }
 

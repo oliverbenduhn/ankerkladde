@@ -218,7 +218,7 @@ export function createRouter(deps) {
             if (searchInput) {
                 searchInput.value = target.query;
             }
-            await doSearch(target.query);
+            doSearch(target.query);
             return;
         }
         if (target.screen === 'journal') {

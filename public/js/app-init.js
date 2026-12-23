@@ -1,4 +1,4 @@
-import { basePath, state } from './state.js';
+import { basePath, createSearchState, state } from './state.js';
 import { applyViewState } from './router.js';
 import { appEl, updateBannerEl, updateViewportHeight } from './ui.js';
 import { loadAgenda, updateAppBadge } from './today-view.js';
@@ -43,8 +43,7 @@ export async function initApp(deps) {
             state.screen = 'settings';
             state.settingsTab = initialRoute.tab || 'app';
         } else if (initialRoute.screen === 'search') {
-            state.search.open = true;
-            state.search.query = initialRoute.query || '';
+            state.search = createSearchState('idle', initialRoute.query || '');
         } else if (initialRoute.screen === 'note' || initialRoute.screen === 'scanner') {
             // bleiben bis zum vollständigen applyRouteState unsichtbar
         }

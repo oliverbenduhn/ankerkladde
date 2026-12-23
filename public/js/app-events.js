@@ -343,20 +343,8 @@ export function registerAppEventHandlers(deps) {
         navigation.navigateBackOrReplace({ screen: 'list' });
     });
 
-    let searchTimeout;
     searchInput?.addEventListener('input', () => {
-        clearTimeout(searchTimeout);
-        searchTimeout = setTimeout(() => {
-            void doSearch(searchInput.value);
-        }, 300);
-    });
-
-    searchInput?.addEventListener('keydown', event => {
-        if (event.key === 'Escape') {
-            event.preventDefault();
-            event.stopPropagation();
-            navigation.navigateBackOrReplace({ screen: 'list' });
-        }
+        doSearch(searchInput.value, { debounce: true });
     });
 
     magicBtns.forEach(btn => {
@@ -523,22 +511,15 @@ export function registerAppEventHandlers(deps) {
     }, 30000);
 
     document.addEventListener('keydown', event => {
-        if (event.key === 'Escape' && scannerState.open) {
+        if (event.key !== 'Escape' || event.defaultPrevented) return;
+        // Native dialogs own Escape via cancel. A second history.back() here
+        // would skip the search underneath the settings drawer.
+        if (document.querySelector('dialog[open]')) return;
+        const { screen } = router.getCurrentRouteState();
+        if (['scanner', 'note', 'search', 'settings'].includes(screen)) {
+            event.preventDefault();
             navigation.navigateBackOrReplace({ screen: 'list' });
-            return;
-        }
-        if (event.key === 'Escape' && state.search.open) {
-            navigation.navigateBackOrReplace({ screen: 'list' });
-            return;
-        }
-        if (event.key === 'Escape' && state.noteEditorId !== null) {
-            navigation.navigateBackOrReplace({ screen: 'list' });
-            return;
-        }
-        if (event.key === 'Escape' && state.screen === 'settings') {
-            navigation.navigateBackOrReplace({ screen: 'list' });
-        }
-        if (event.key === 'Escape' && !magicBar.hidden) {
+        } else if (!magicBar.hidden) {
             magicController.closeMagic();
         }
     });

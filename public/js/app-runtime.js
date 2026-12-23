@@ -95,7 +95,7 @@ export function createAppRuntime(deps) {
     const getVisibleItems = () => itemsController.getVisibleItems();
     const openSearch = () => itemsController.openSearch();
     const closeSearch = () => itemsController.closeSearch();
-    const doSearch = async query => { await itemsController.doSearch(query); };
+    const doSearch = (query, options) => itemsController.doSearch(query, options);
     const renderItems = () => {
         if (state.layout === 'kanban' && getCurrentCategory()?.type === 'list_due_date') {
             kanbanViewController.renderKanban();

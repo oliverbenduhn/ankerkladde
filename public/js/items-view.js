@@ -856,6 +856,16 @@ export function createItemsViewController(deps) {
             return;
         }
 
+        if (state.search.phase !== 'ready') {
+            const li = document.createElement('li');
+            li.className = 'empty-state';
+            li.setAttribute('role', 'status');
+            li.textContent = t(state.search.phase === 'failed' ? 'search.failed' : 'search.loading');
+            listEl.replaceChildren(li);
+            clearDoneBtn.disabled = true;
+            return;
+        }
+
         if (state.search.results.length === 0) {
             const li = document.createElement('li');
             li.className = 'empty-state';

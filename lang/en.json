@@ -9,6 +9,8 @@
     "ui.show_conflicts": "Show conflicts",
     "ui.toggle_tabs": "Show/hide category bar",
     "ui.scan_product": "Scan for product info",
+    "search.loading": "Searching…",
+    "search.failed": "Search failed.",
     "ui.search": "Search",
     "ui.ai_assistant": "AI assistant",
     "ui.clarify_with_ai": "Clarify with AI",

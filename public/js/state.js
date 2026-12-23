@@ -85,6 +85,13 @@ export const THEME_COLORS = (() => {
 
 export const themeMediaQuery = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 
+export function createSearchState(phase = 'closed', query = '') {
+    return {
+        phase, query, results: [],
+        get open() { return this.phase !== 'closed'; },
+    };
+}
+
 export const state = {
     categories: [],
     categoryId: null,
@@ -96,7 +103,7 @@ export const state = {
     layout: 'list',
     editingId: null,
     editDraft: { itemId: null, categoryId: null, name: '', barcode: '', quantity: '', due_date: '', content: '' },
-    search: { open: false, query: '', results: [] },
+    search: createSearchState(),
     today: { date: '', items: [] },
     serverToday: '',
     noteEditorId: null,
