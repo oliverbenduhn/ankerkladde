@@ -102,75 +102,101 @@ export function initWebSocketServer(onUpdate) {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const configuredWsUrl = document.querySelector('meta[name="websocket-url"]')?.content?.replace(/\/+$/, '');
     const wsBaseUrl = configuredWsUrl || `${protocol}//${window.location.host}/ws`;
+    let connection = { phase: 'idle' };
+    let retryDelay = 5000;
     let debounceTimer;
-    let stopped = false;
+    let needsRefresh = false;
 
-    async function ticketUrl() {
-        const response = await fetch(`${basePath}ws-ticket.php`, {
-            credentials: 'same-origin',
-            headers: { Accept: 'application/json' },
-        });
-        if (!response.ok) throw new Error(`WebSocket ticket unavailable (${response.status})`);
-        const payload = await response.json();
-        if (!payload?.ticket) throw new Error('WebSocket ticket missing');
-        return `${wsBaseUrl}/?ticket=${encodeURIComponent(payload.ticket)}`;
+    // Change ownership before aborting: even a synchronous close belongs to
+    // the old attempt and must not schedule another retry.
+    function transition(next) {
+        const previous = connection;
+        connection = next;
+        clearTimeout(previous.timer);
+        if (previous.phase === 'ticket') previous.controller.abort();
+        if (previous.socket && previous.socket !== next.socket) previous.socket.close();
+    }
+
+    function retry() {
+        needsRefresh = true;
+        if (!navigator.onLine) {
+            transition({ phase: 'offline' });
+            return;
+        }
+        transition({ phase: 'waiting', timer: setTimeout(connect, retryDelay) });
+        retryDelay = Math.min(60000, retryDelay * 2);
     }
 
     async function connect() {
-        // Only connect if we're not offline to avoid console spam
-        if (!navigator.onLine) {
-            setTimeout(connect, 5000);
-            return;
-        }
+        if (!['idle', 'offline', 'waiting'].includes(connection.phase)) return;
+        if (!navigator.onLine) return retry();
 
-        let wsUrl;
+        const attempt = { phase: 'ticket', controller: new AbortController() };
+        transition(attempt);
+        attempt.timer = setTimeout(retry, 15000);
+        let socket;
         try {
-            wsUrl = await ticketUrl();
-        } catch (error) {
-            console.warn('[WS] live synchronization disabled:', error.message);
-            stopped = true;
+            const response = await fetch(`${basePath}ws-ticket.php`, {
+                credentials: 'same-origin',
+                headers: { Accept: 'application/json' },
+                signal: attempt.controller.signal,
+            });
+            if (connection !== attempt) return;
+            if (response.status === 401 || response.status === 403) {
+                transition({ phase: 'blocked' });
+                return;
+            }
+            if (!response.ok) return retry();
+            const payload = await response.json();
+            if (connection !== attempt) return;
+            if (!payload?.ticket) return retry();
+            socket = new WebSocket(`${wsBaseUrl}/?ticket=${encodeURIComponent(payload.ticket)}`);
+        } catch {
+            if (connection === attempt) retry();
             return;
         }
-        const ws = new WebSocket(wsUrl);
 
-        ws.onopen = () => {
-            console.log('[WS] connected');
-        };
-
-        ws.onmessage = (event) => {
-            try {
-                const data = JSON.parse(event.data);
-                console.log('[WS] message received:', data.action);
-
-                if (data.action === 'version_update') {
-                    console.log('[WS] new version available:', data.version);
-                    window.location.reload();
-                } else if (data.action === 'update' || data.action === 'settings_update') {
-                    clearTimeout(debounceTimer);
-                    debounceTimer = setTimeout(() => {
-                        onUpdate(data.action);
-                    }, 600);
-                }
-            } catch (e) {
-                console.error('[WS] parse error:', e);
+        transition({ phase: 'connecting', socket, timer: setTimeout(retry, 15000) });
+        socket.onopen = () => {
+            if (connection.socket !== socket) return;
+            transition({ phase: 'connected', socket });
+            retryDelay = 5000;
+            if (needsRefresh) {
+                needsRefresh = false;
+                onUpdate('reconnected');
             }
         };
-
-        ws.onerror = (err) => {
-            console.warn('[WS] error', err);
-            ws.close();
+        socket.onmessage = event => {
+            if (connection.socket !== socket || connection.phase !== 'connected') return;
+            let data;
+            try {
+                data = JSON.parse(event.data);
+            } catch {
+                return;
+            }
+            if (data?.action === 'version_update') {
+                window.location.reload();
+            } else if (data?.action === 'update' || data?.action === 'settings_update') {
+                clearTimeout(debounceTimer);
+                debounceTimer = setTimeout(() => onUpdate(data.action), 600);
+            }
         };
-
-        ws.onclose = () => {
-            console.log('[WS] disconnected, reconnecting in 5s...');
-            if (!stopped) setTimeout(connect, 5000); // Reconnect with a fresh ticket
+        socket.onerror = () => {
+            if (connection.socket === socket) socket.close();
+        };
+        socket.onclose = event => {
+            if (connection.socket !== socket) return;
+            if (event.code === 1008) transition({ phase: 'blocked' });
+            else retry();
         };
     }
 
-    window.addEventListener('online', () => {
-        // Optional immediate reconnect hint
+    window.addEventListener('offline', () => {
+        if (connection.phase === 'blocked') return;
+        clearTimeout(debounceTimer);
+        needsRefresh = true;
+        transition({ phase: 'offline' });
     });
-
-    // Start initial connection
-    connect();
+    window.addEventListener('online', connect);
+    void connect();
 }

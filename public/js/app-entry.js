@@ -163,6 +163,10 @@ export function startApp(version) {
             console.log('[WS] update received:', action);
 
             try {
+                if (action === 'reconnected') {
+                    await refreshVisibleCategory();
+                    return;
+                }
                 if (action === 'settings_update') {
                     console.log('[WS] reloading settings-dependent state...');
                     await loadCategories();
