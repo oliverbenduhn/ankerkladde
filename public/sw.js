@@ -1,6 +1,6 @@
 'use strict';
 
-const VERSION = 'v5.4.26';
+const VERSION = 'v5.4.27';
 // ASSET_VERSION is derived from VERSION to ensure they stay in sync.
 const ASSET_VERSION = VERSION.replace(/^v/, '');
 const STATIC_CACHE = `ankerkladde-static-${VERSION}`;
@@ -50,7 +50,6 @@ const APP_SHELL_ASSET_URLS = [
     'vendor/editors/tiptap.js',
     'vendor/editors/sketch.js',
     `vendor/zxing/browser-0.1.5.js?v=${ASSET_VERSION}`,
-    `manifest.php?v=${ASSET_VERSION}`,
     `icon.php?size=72&v=${ASSET_VERSION}`,
     `icon.php?size=96&v=${ASSET_VERSION}`,
     `icon.php?size=128&v=${ASSET_VERSION}`,

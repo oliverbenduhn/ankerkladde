@@ -120,7 +120,7 @@ $clientWebSocketUrl = is_string($clientWebSocketUrl) ? trim($clientWebSocketUrl)
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="<?= htmlspecialchars($themeColor, ENT_QUOTES, 'UTF-8') ?>">
-    <?= renderThemeBootScript($userPreferences) ?>
+    <?= renderThemeBootScript($userPreferences, syncManifestTheme: true) ?>
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -133,7 +133,7 @@ $clientWebSocketUrl = is_string($clientWebSocketUrl) ? trim($clientWebSocketUrl)
     <?php if ($clientWebSocketUrl !== ''): ?>
     <meta name="websocket-url" content="<?= htmlspecialchars($clientWebSocketUrl, ENT_QUOTES, 'UTF-8') ?>">
     <?php endif; ?>
-    <link rel="manifest" href="manifest.php?v=<?= urlencode($assetVersion) ?>">
+    <link rel="manifest" href="manifest.php?v=<?= urlencode($assetVersion) ?>" crossorigin="use-credentials">
     <link rel="icon" type="image/png" href="icon.php?size=96&v=<?= urlencode($assetVersion) ?>">
     <link rel="apple-touch-icon" href="icon.php?size=180&v=<?= urlencode($assetVersion) ?>">
     <link rel="stylesheet" href="theme-css.php">

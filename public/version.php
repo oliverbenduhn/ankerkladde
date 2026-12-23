@@ -1,4 +1,4 @@
 <?php
 declare(strict_types=1);
 
-return '5.4.26';
+return '5.4.27';

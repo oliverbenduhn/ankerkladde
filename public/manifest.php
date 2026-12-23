@@ -2,8 +2,7 @@
 declare(strict_types=1);
 
 require dirname(__DIR__) . '/security.php';
-/** @var string $assetVersion */
-$assetVersion = require __DIR__ . '/version.php';
+require __DIR__ . '/theme-definitions.php';
 
 enforceCanonicalRequest();
 
@@ -24,6 +23,11 @@ $manifestBase = isCanonicalProductionHost($requestHost)
     ? rtrim(getCanonicalAppOrigin(), '/') . $appBasePath
     : $appBasePath;
 
+$themes = getAvailableThemes();
+$themeKey = $_COOKIE['ankerkladde_manifest_theme'] ?? '';
+$theme = is_string($themeKey) ? ($themes['light'][$themeKey] ?? $themes['dark'][$themeKey] ?? []) : [];
+$themeTokens = $theme['tokens'] ?? [];
+
 $manifest = [
     'id' => $manifestBase,
     'name' => t('app.name'),
@@ -33,8 +37,8 @@ $manifest = [
     'start_url' => $manifestBase,
     'scope' => $manifestBase,
     'display' => 'standalone',
-    'background_color' => '#242424',
-    'theme_color' => '#242424',
+    'background_color' => $themeTokens['--bg'] ?? '#242424',
+    'theme_color' => $themeTokens['--surface'] ?? '#242424',
     'shortcuts' => [
         [
             'name' => t('manifest.today'),
@@ -117,7 +121,7 @@ $manifest = [
 ];
 
 header('Content-Type: application/manifest+json; charset=utf-8');
-header('Cache-Control: public, max-age=300');
+header('Cache-Control: private, no-store');
 header('X-Content-Type-Options: nosniff');
 
 echo json_encode($manifest, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);

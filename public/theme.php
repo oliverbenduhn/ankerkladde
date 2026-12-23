@@ -145,7 +145,7 @@ function resolveEffectiveTheme(array $preferences, ?bool $prefersDark = null): s
     return $normalized['light_theme'];
 }
 
-function renderThemeBootScript(array $preferences): string
+function renderThemeBootScript(array $preferences, bool $syncManifestTheme = false): string
 {
     $defaults = getThemePreferenceDefaults();
     $themes = getAvailableThemes();
@@ -178,8 +178,30 @@ function renderThemeBootScript(array $preferences): string
 
     $json = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
 
-    return <<<HTML
+    $script = <<<HTML
 <script>var __ANKERKLADDE_THEME_DATA__={$json};(function(){var p=__ANKERKLADDE_THEME_DATA__;try{var raw=localStorage.getItem("ankerkladde_local_prefs");var local=raw?JSON.parse(raw):{};if(local.theme_mode==="dark"||local.theme_mode==="light"||local.theme_mode==="auto")p.theme_mode=local.theme_mode;if(p.valid_themes&&p.valid_themes.light&&p.valid_themes.light.indexOf(local.light_theme)!==-1)p.light_theme=local.light_theme;if(p.valid_themes&&p.valid_themes.dark&&p.valid_themes.dark.indexOf(local.dark_theme)!==-1)p.dark_theme=local.dark_theme;}catch(e){console.warn("Browser preference bootstrap failed:",e.name);if(e instanceof SyntaxError){try{localStorage.removeItem("ankerkladde_local_prefs");}catch(storageError){console.warn("Preference recovery unavailable:",storageError.name);}}}var mq=window.matchMedia?window.matchMedia("(prefers-color-scheme: dark)"):null;function getTheme(){var m=p.theme_mode==="dark"?"dark":(p.theme_mode==="light"?"light":"auto");var d=m==="dark"||(m==="auto"&&mq&&mq.matches);return{mode:m,effectiveTheme:d?(p.dark_theme||"nachtwache"):(p.light_theme||"hafenblau")};}function applyTheme(){var s=getTheme();document.documentElement.dataset.theme=s.effectiveTheme;if(document.body){document.body.dataset.theme=s.effectiveTheme;}var meta=document.querySelector('meta[name="theme-color"]');if(meta&&p.theme_colors&&p.theme_colors[s.effectiveTheme])meta.setAttribute("content",p.theme_colors[s.effectiveTheme]);document.querySelectorAll(".brand-mark").forEach(function(img){if(!(img instanceof HTMLImageElement))return;var src=img.getAttribute("src")||"";if(src.indexOf("icon.php")===-1)return;try{var url=new URL(src,window.location.href);url.searchParams.set("theme",s.effectiveTheme);img.src=url.toString();}catch(e){console.warn("Browser preference bootstrap failed:",e.name);if(e instanceof SyntaxError){try{localStorage.removeItem("ankerkladde_local_prefs");}catch(storageError){console.warn("Preference recovery unavailable:",storageError.name);}}}});window.__ANKERKLADDE_THEME__=s;}applyTheme();if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",applyTheme,{once:true});}if(mq){if(typeof mq.addEventListener==="function"){mq.addEventListener("change",applyTheme);}else if(typeof mq.addListener==="function"){mq.addListener(applyTheme);}}})();</script>
+HTML;
+
+    if (!$syncManifestTheme) {
+        return $script;
+    }
+
+    $cookiePath = json_encode(appPath(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
+    return $script . <<<HTML
+<script>
+(() => {
+    const root = document.documentElement;
+    const cookiePath = {$cookiePath};
+    function syncManifestTheme() {
+        const theme = encodeURIComponent(root.dataset.theme);
+        const secure = location.protocol === "https:" ? "; Secure" : "";
+        document.cookie = "ankerkladde_manifest_theme=" + theme
+            + "; Path=" + cookiePath + "; Max-Age=31536000; SameSite=Lax" + secure;
+    }
+    syncManifestTheme();
+    new MutationObserver(syncManifestTheme).observe(root, { attributeFilter: ["data-theme"] });
+})();
+</script>
 HTML;
 }
 

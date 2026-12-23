@@ -13,6 +13,28 @@ const { login, csrfToken } = require('../helpers/ux');
 
 test.describe('FLOW 18 — PWA-Badge + Manifest-Shortcuts (#35)', () => {
 
+    test('Manifest-Farben wechseln mit dem aktiven Theme bei gleicher App-ID', async ({ page }) => {
+        await login(page);
+        const manifestUrl = await page.locator('link[rel="manifest"]').getAttribute('href');
+        let appId;
+        for (const [mode, theme, surface] of [
+            ['dark', 'grauton-dark', '#242424'],
+            ['light', 'meeresgruen', '#e2f4ec'],
+        ]) {
+            await page.evaluate(async ({ mode, theme }) => {
+                const { applyThemePreferences } = await import('./js/theme.js');
+                applyThemePreferences({ theme_mode: mode, [mode + '_theme']: theme });
+            }, { mode, theme });
+            const response = await page.request.get(manifestUrl);
+            expect(response.ok()).toBe(true);
+            expect(response.headers()['cache-control']).toContain('no-store');
+            const manifest = await response.json();
+            expect(manifest.theme_color).toBe(surface);
+            appId ??= manifest.id;
+            expect(manifest.id).toBe(appId);
+        }
+    });
+
     test('Manifest-Shortcuts: Heute und Neue Notiz mit korrekten URLs', async ({ request, baseURL }) => {
         const resp = await request.get('/manifest.php');
         expect(resp.status()).toBe(200);
