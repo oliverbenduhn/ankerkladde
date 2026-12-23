@@ -33,8 +33,8 @@ $manifest = [
     'start_url' => $manifestBase,
     'scope' => $manifestBase,
     'display' => 'standalone',
-    'background_color' => '#0f2a44',
-    'theme_color' => '#0f2a44',
+    'background_color' => '#242424',
+    'theme_color' => '#242424',
     'shortcuts' => [
         [
             'name' => t('manifest.today'),
