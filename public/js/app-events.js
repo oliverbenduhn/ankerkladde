@@ -328,6 +328,7 @@ export function registerAppEventHandlers(deps) {
 
     searchBtn?.addEventListener('click', () => {
         if (state.screen === 'settings' || state.noteEditorId !== null) return;
+        if (compactHeader.matches) headerMore?.removeAttribute('open');
         if (state.search.open) {
             navigation.navigateBackOrReplace({ screen: 'list' });
             return;

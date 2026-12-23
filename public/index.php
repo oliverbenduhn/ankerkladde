@@ -190,6 +190,7 @@ $clientWebSocketUrl = is_string($clientWebSocketUrl) ? trim($clientWebSocketUrl)
         <input type="search" id="searchInput" class="search-input"
                placeholder="<?= t('ui.search_all') ?>" aria-label="<?= t('ui.search_all') ?>"
                autocomplete="off" enterkeyhint="search" maxlength="120">
+        <button type="button" id="searchClose" class="btn-search-close" aria-label="<?= t('ui.close') ?>"><?= icon('x') ?></button>
     </div>
 
     <div class="magic-bar" id="magicBar" hidden>

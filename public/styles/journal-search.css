@@ -20,6 +20,7 @@
 
 .search-input {
     flex: 1;
+    min-width: 0;
     min-height: 44px;
     padding: 0 12px;
     background: var(--surface);
@@ -62,6 +63,8 @@
 .app.is-magic-active .input-area { display: none !important; }
 .app.is-searching .btn-clear,
 .app.is-magic-active .btn-clear { display: none !important; }
+
+.app.is-searching .btn-scan { display: none; }
 
 .app.journal-view .input-area,
 .app.journal-view .progress,

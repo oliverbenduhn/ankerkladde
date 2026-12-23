@@ -89,13 +89,19 @@ test.describe('FLOW 5 — Mobile Critical Path', () => {
     expect(headerBlockers, `Header-Blocker: ${JSON.stringify(headerBlockers)}`).toEqual([]);
     await snap(page, testInfo, '2-touch-audit');
 
-    // 3) Suchleiste öffnen → schließen (Overlay-Sackgassen-Check)
+    // 3) Die Suche blendet den Einkaufslisten-Scanner aus und lässt sich direkt schließen.
     await activate(page.locator('#searchBtn'));
     await expect(page.locator('#searchBar')).toBeVisible();
     await expect(page.locator('#searchInput')).toBeFocused();
     await snap(page, testInfo, '3-search-open');
-    await page.keyboard.press('Escape');
+    const headerMore = page.locator('.header-more > summary');
+    if (testInfo.project.name === 'mobile') await activate(headerMore);
+    await expect(page.locator('#scanShoppingBtn')).toBeHidden();
+    if (testInfo.project.name === 'mobile') await activate(headerMore);
+    await activate(page.locator('#searchClose'));
     await expect(page.locator('#searchBar')).toBeHidden();
+    if (testInfo.project.name === 'mobile') await activate(headerMore);
+    await expect(page.locator('#scanShoppingBtn')).toBeVisible();
 
     // 4) Magic-Bar-Toggle: Mobile-Sheet muss voll sichtbar sein
     await activate(page.locator('#magicBtn'));
