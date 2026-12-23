@@ -155,76 +155,76 @@ export async function flushQueue(apiFn, onStatusConflict = () => {}, onStorageFu
     }
 }
 
+const STATUS_FIELDS = {
+    toggle: ['done', 'base_done'],
+    status: ['status', 'base_status'],
+    pin: ['is_pinned', 'base_is_pinned'],
+    move: ['category_id', 'base_category_id'],
+};
+
+// Only a stale revision with an unchanged field permits one immediate retry.
+function afterFailure(type, payload, error, rebased) {
+    if (error.isNetworkError || error.status >= 500
+        || (error.status === 409 && error.errorKey === 'error.idempotency_in_progress')) {
+        return { state: 'pending' };
+    }
+    const spec = STATUS_FIELDS[type];
+    const item = error.payload?.item;
+    if (Number(error.status) === 409 && spec && item) {
+        const [field, base] = spec;
+        if (String(item[field] ?? '') !== String(payload[base] ?? '')) {
+            return { state: 'conflict', item };
+        }
+        if (!rebased) return { state: 'rebase', revision: item.revision };
+    }
+    return { state: 'conflict' };
+}
+
+async function sendQueuedAction(apiFn, entry, matches) {
+    const { type } = entry;
+    let payload = sanitizeItemPayload(entry.payload);
+    let requestId = entry.requestId || '';
+    let rebased = false;
+    while (true) {
+        try {
+            await apiFn(type, {
+                method: 'POST',
+                body: new URLSearchParams(payload),
+                ...(requestId ? { idempotencyKey: requestId } : {}),
+            });
+            return { state: 'sent' };
+        } catch (error) {
+            // While awaiting either request the user may have replaced or removed it.
+            if (!getQueue().some(matches)) return { state: 'superseded' };
+            const next = afterFailure(type, payload, error, rebased);
+            requestId ||= error.idempotencyKey || '';
+            if (next.state === 'rebase') {
+                payload = { ...payload, expected_revision: String(next.revision) };
+                rebased = true;
+                continue;
+            }
+            return { ...next, error, entry: { type, payload, requestId } };
+        }
+    }
+}
+
 async function flushPending(apiFn, onStatusConflict, onStorageFull) {
     let flushedAny = false;
-
     for (const entry of getQueue()) {
         const entryJson = JSON.stringify(entry);
         const matches = candidate => JSON.stringify(candidate) === entryJson;
         if (!getQueue().some(matches)) continue;
-        const { type, payload, requestId = '' } = entry;
-        let sanitizedPayload = sanitizeItemPayload(payload);
-        let retry = null;
-
-        try {
-            try {
-                await apiFn(type, {
-                    method: 'POST',
-                    body: new URLSearchParams(sanitizedPayload),
-                    ...(requestId ? { idempotencyKey: requestId } : {}),
-                });
-            } catch (error) {
-                const specs = {
-                    toggle: ['done', 'base_done'],
-                    status: ['status', 'base_status'],
-                    pin: ['is_pinned', 'base_is_pinned'],
-                    move: ['category_id', 'base_category_id'],
-                };
-                const spec = specs[type];
-                const current = error?.payload?.item;
-                if (Number(error?.status) !== 409 || !spec || !current) {
-                    throw error;
-                }
-                if (String(current[spec[0]] ?? '') !== String(sanitizedPayload[spec[1]] ?? '')) {
-                    error.isStatusConflict = true;
-                    throw error;
-                }
-
-                sanitizedPayload = { ...sanitizedPayload, expected_revision: String(current.revision) };
-                try {
-                    await apiFn(type, {
-                        method: 'POST',
-                        body: new URLSearchParams(sanitizedPayload),
-                        idempotencyKey: requestId || error.idempotencyKey,
-                    });
-                } catch (retryError) {
-                    retryError.queuePayload = sanitizedPayload;
-                    const retryCurrent = retryError?.payload?.item;
-                    if (Number(retryError?.status) === 409 && retryCurrent
-                        && String(retryCurrent[spec[0]] ?? '') !== String(sanitizedPayload[spec[1]] ?? '')) {
-                        retryError.isStatusConflict = true;
-                    }
-                    throw retryError;
-                }
+        const result = await sendQueuedAction(apiFn, entry, matches);
+        if (result.state === 'superseded') continue;
+        if (result.state === 'conflict') {
+            if (!getQueue().some(matches)) continue;
+            if (!addConflict(entry.type, result.entry.payload, result.error)) {
+                onStorageFull();
+                break;
             }
-        } catch (error) {
-            if (error.isNetworkError || (error.status && error.status >= 500)) {
-                // Keep this and all subsequent items in the queue
-                retry = {
-                    type,
-                    payload: error.queuePayload || sanitizedPayload,
-                    requestId: requestId || error.idempotencyKey || '',
-                };
-            } else {
-                // 4xx/conflict: remove it from the retry queue, but keep the payload recoverable.
-                if (!addConflict(type, sanitizedPayload, error)) {
-                    onStorageFull();
-                    break;
-                }
-                if (error.isStatusConflict) onStatusConflict(error.payload.item);
-                console.warn('Offline queue item moved to conflicts due to client error:', error);
-            }
+            if (result.item) onStatusConflict(result.item);
         }
+        const retry = result.state === 'pending' ? result.entry : null;
         // Reconcile only the processed entry, not the pre-request snapshot.
         const current = getQueue();
         const index = current.findIndex(matches);
