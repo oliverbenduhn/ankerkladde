@@ -53,6 +53,7 @@
   "js/swipe.js",
   "js/tab-context.js",
   "js/tabs-view.js",
+  "js/text-drafts.js",
   "js/theme.js",
   "js/tiptap-init.js",
   "js/today-view.js",

@@ -33,6 +33,59 @@ async function secondContext(browser, pageA) {
   return { context, page };
 }
 
+test('Später Konflikt behält die neueste Eingabe während des Speicherns', async ({ page }) => {
+  await login(page);
+  await openNotes(page);
+  const id = await createNote(page, 'Entwurf', 'Basis');
+  const release = Promise.withResolvers();
+  await page.route('**/api.php?action=update', async route => {
+    await release.promise;
+    await route.fulfill({ status: 409, json: {
+      item: { id, revision: 3, name: 'Server', content: '<p>Extern geändert</p>' },
+    } });
+  });
+  const editor = page.locator('#noteEditorEl .tiptap');
+  const saving = page.waitForRequest(request => request.url().includes('action=update'));
+  await editor.fill('Zwischenstand');
+  await saving;
+  await editor.fill('Letzte Eingabe');
+  await page.locator('#noteTitleInput').fill('Neuer Titel');
+  release.resolve();
+  const local = page.locator('.note-conflict-version-local');
+  await expect(local).toContainText('Letzte Eingabe');
+  await expect(local).toContainText('Neuer Titel');
+  await page.reload();
+  await expect(local).toContainText('Letzte Eingabe');
+});
+
+test('Späte Speicherantwort verändert die nächste Notiz nicht', async ({ page }) => {
+  await login(page);
+  await openNotes(page);
+  const first = await createNote(page, 'Erste Notiz', 'Erster Text');
+  await page.getByRole('button', { name: 'Zurück' }).click();
+  await createNote(page, 'Zweite Notiz', 'Zweiter Text');
+  const release = Promise.withResolvers();
+  const sent = Promise.withResolvers();
+  await page.route('**/api.php?action=update', async route => {
+    const response = await route.fetch();
+    sent.resolve();
+    await release.promise;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  const editor = page.locator('#noteEditorEl .tiptap');
+  await editor.fill('Noch unterwegs');
+  await sent.promise;
+  await page.getByRole('button', { name: 'Zurück' }).click();
+  await openExistingNote(page, first);
+  const response = page.waitForResponse(r => r.url().includes('action=update'));
+  release.resolve();
+  await (await response).finished();
+  const saved = page.waitForResponse(r => r.url().includes('action=update'));
+  await editor.fill('Erste Notiz geändert');
+  expect((await saved).status()).toBe(200);
+  await expect(page.locator('#noteSaveStatus')).toHaveText('Gespeichert');
+});
+
 test.describe('FLOW 11 — Normale Notizen im gemeinsamen Konfliktmodell (Issue #68)', () => {
   test('abweichende Fassungen überleben Reload und Meine behalten löst gegen die Serverrevision auf', async ({ page, browser }) => {
     await login(page);

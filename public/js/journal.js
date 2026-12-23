@@ -30,6 +30,7 @@ import {
 import { sanitizeItemField } from './utils.js';
 import { t } from './i18n.js';
 import { clearJournalDraft, loadJournalDraft, saveJournalDraft } from './journal-draft-persistence.js';
+import { textDraftState } from './text-drafts.js';
 
 // ponytail: Parchment-Original zeigt im collapsed mode die nächsten 2 timed
 // Items; wenn keine timed Items mehr offen sind, rückt die any-time-Liste nach.
@@ -92,7 +93,7 @@ export function createJournalController(deps) {
     }
     let editor = null;
     let saveTimer = null;
-    let dirty = false;
+    let savingDraft = null;
     let currentItem = null;
     let pendingSave = Promise.resolve();
     let journalDraft = null;
@@ -189,11 +190,10 @@ export function createJournalController(deps) {
 
     function captureJournalDraft(markDirty = true) {
         if (!journalDraft || !editor) return;
-        journalDraft.content = sanitizeItemField('content', editor.getHTML());
-        if (markDirty) {
-            journalDraft.dirty = true;
-            dirty = true;
-        }
+        const content = sanitizeItemField('content', editor.getHTML());
+        if (content !== journalDraft.content) journalDraft.requestId = '';
+        journalDraft.content = content;
+        if (markDirty) journalDraft.dirty = true;
         saveJournalDraft(journalDraft);
     }
 
@@ -262,25 +262,25 @@ export function createJournalController(deps) {
         const currentContent = editor ? sanitizeItemField('content', editor.getHTML()) : sentContent;
         journalDraft.content = currentContent;
         journalDraft.dirty = currentContent !== sentContent;
-        dirty = journalDraft.dirty;
-        if (dirty) saveJournalDraft(journalDraft);
-        else clearJournalDraft(journalDraft.date);
+        saveJournalDraft(journalDraft);
         renderJournalConflict();
-        setSaveStatus(t('journal.saved'));
+        if (!journalDraft.dirty) setSaveStatus(t('journal.saved'));
         renderSketchCard();
     }
 
     async function saveCurrentContent() {
-        if (!dirty || !editor || !state.journalDate || journalDraft?.conflict) return;
+        if (!editor || !state.journalDate || textDraftState(journalDraft) !== 'dirty') return;
         captureJournalDraft(false);
         const date = state.journalDate;
-        const html = journalDraft?.content || '';
-        const expectedRevision = Number(journalDraft?.baseRevision) || 0;
-        dirty = false;
-        if (journalDraft) journalDraft.dirty = false;
+        const draft = journalDraft;
         setSaveStatus(t('editor.saving'), true);
 
         pendingSave = pendingSave.catch(() => {}).then(async () => {
+            // Read the latest revision only after the previous write has settled.
+            if (draft !== journalDraft || textDraftState(draft) !== 'dirty') return;
+            const html = draft.content;
+            const expectedRevision = Number(draft.baseRevision) || 0;
+            savingDraft = draft;
             try {
                 const payload = await api('journal_save', {
                     method: 'POST',
@@ -292,10 +292,10 @@ export function createJournalController(deps) {
                     }),
                     ...(journalDraft?.requestId ? { idempotencyKey: journalDraft.requestId } : {}),
                 });
-                if (state.journalDate === date) acceptJournalSave(payload.item, html);
+                if (journalDraft === draft) acceptJournalSave(payload.item, html);
             } catch (error) {
-                if (state.journalDate !== date || !journalDraft) throw error;
-                journalDraft.requestId = error.idempotencyKey || journalDraft.requestId || '';
+                if (journalDraft !== draft) return;
+                if (draft.content === html) draft.requestId = error.idempotencyKey || draft.requestId || '';
                 const server = error?.payload?.item;
                 if (Number(error?.status) === 409 && server) {
                     currentItem = server;
@@ -307,17 +307,13 @@ export function createJournalController(deps) {
                     if ((server.content || '') === journalDraft.baseContent) {
                         journalDraft.baseRevision = Number(server.revision);
                         journalDraft.baseUpdatedAt = server.updated_at || '';
-                        journalDraft.dirty = true;
-                        dirty = true;
                         saveJournalDraft(journalDraft);
-                        window.setTimeout(() => void saveCurrentContent(), 0);
+                        window.setTimeout(() => { if (draft === journalDraft) void saveCurrentContent(); }, 0);
                         return;
                     }
                     journalDraft.requestId = '';
-                    journalDraft.dirty = true;
-                    dirty = true;
                     journalDraft.conflict = {
-                        local: { content: html, updatedAt: new Date().toISOString() },
+                        local: { content: journalDraft.content, updatedAt: new Date().toISOString() },
                         server: {
                             content: server.content || '',
                             updatedAt: server.updated_at || '',
@@ -330,11 +326,11 @@ export function createJournalController(deps) {
                     renderJournalConflict();
                     return;
                 }
-                journalDraft.dirty = true;
-                dirty = true;
                 saveJournalDraft(journalDraft);
                 setSaveStatus(error?.isNetworkError ? 'Offline vorgemerkt' : t('journal.save_error'));
                 throw error;
+            } finally {
+                savingDraft = null;
             }
         });
 
@@ -355,6 +351,7 @@ export function createJournalController(deps) {
     }
 
     async function resolveJournalWithLocal() {
+        const draft = journalDraft;
         const conflict = journalDraft?.conflict;
         if (!journalDraft || !conflict) return;
         try {
@@ -368,10 +365,12 @@ export function createJournalController(deps) {
                 }),
                 ...(journalDraft.requestId ? { idempotencyKey: journalDraft.requestId } : {}),
             });
+            if (journalDraft !== draft || draft.conflict !== conflict) return;
             setJournalEditorContent(conflict.local.content);
             journalDraft.content = conflict.local.content;
             acceptJournalSave(payload.item, conflict.local.content);
         } catch (error) {
+            if (journalDraft !== draft || draft.conflict !== conflict) return;
             journalDraft.requestId = error.idempotencyKey || journalDraft.requestId || '';
             if (Number(error?.status) === 409 && error.payload?.item) {
                 const server = error.payload.item;
@@ -396,7 +395,6 @@ export function createJournalController(deps) {
         state.journalItemId = Number(currentItem?.id) || null;
         setJournalEditorContent(conflict.server.content);
         journalDraft = createJournalDraft(journalDraft.date, currentItem);
-        dirty = false;
         clearJournalDraft(journalDraft.date);
         renderJournalConflict();
         setSaveStatus(t('journal.saved'));
@@ -406,7 +404,7 @@ export function createJournalController(deps) {
     async function flushCurrentContent() {
         clearTimeout(saveTimer);
         saveTimer = null;
-        if (dirty) {
+        if (journalDraft?.dirty) {
             await saveCurrentContent();
         }
         await pendingSave;
@@ -425,7 +423,6 @@ export function createJournalController(deps) {
             editor = null;
         }
         if (journalEditorBody) journalEditorBody.replaceChildren();
-        dirty = false;
         journalDraft = null;
         currentItem = null;
         state.journalItemId = null;
@@ -573,7 +570,6 @@ export function createJournalController(deps) {
         state.categoryId = Number(payload.category.id);
         currentItem = payload.item || null;
         journalDraft = loadJournalDraft(payload.date) || createJournalDraft(payload.date, currentItem);
-        dirty = journalDraft.dirty === true;
         updateDateUi(payload.date);
         renderAgenda(Array.isArray(agendaPayload.items) ? agendaPayload.items : []);
         renderCategoryTabs();
@@ -628,6 +624,7 @@ export function createJournalController(deps) {
             ]);
             if (state.screen !== 'journal' || state.journalDate !== date) return false;
             renderAgenda(Array.isArray(agenda.items) ? agenda.items : []);
+            if (textDraftState(journalDraft, savingDraft) === 'saving') return true;
             captureJournalDraft(false);
 
             const server = payload.item || null;
@@ -645,7 +642,6 @@ export function createJournalController(deps) {
                 };
             } else if (!journalDraft.dirty) {
                 journalDraft = createJournalDraft(date, server);
-                dirty = false;
                 setJournalEditorContent(serverContent);
                 clearJournalDraft(date);
                 setSaveStatus('');
@@ -790,7 +786,7 @@ export function createJournalController(deps) {
     journalSketchOpenBtn?.addEventListener('click', handleSketchOpen);
     journalSketchPreviewBtn?.addEventListener('click', handleSketchOpen);
     window.addEventListener('online', () => {
-        if (dirty && !journalDraft?.conflict) void saveCurrentContent();
+        if (textDraftState(journalDraft, savingDraft) === 'dirty') void saveCurrentContent();
     });
 
     return {

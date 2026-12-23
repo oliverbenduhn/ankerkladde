@@ -2,6 +2,7 @@ import { t } from './i18n.js';
 import { api } from './api.js';
 import { buildNoteConflictVersion } from './conflict-ui.js';
 import { clearNoteDraft, loadNoteDraft, saveNoteDraft } from './note-draft-persistence.js';
+import { textDraftState } from './text-drafts.js';
 import { NOTE_SAVE_DEBOUNCE_MS, state } from './state.js';
 import { appEl, noteEditorBody, noteEditorEl, noteSaveStatus, noteTitleInput, noteToolbar } from './ui.js';
 import { activateModal, sanitizeItemField, sanitizeItemPayload } from './utils.js';
@@ -17,7 +18,7 @@ export function createEditorController(deps) {
     } = deps;
 
     let activeDraft = null;
-    let saveInFlight = false;
+    let savingDraft = null;
     let applyingContent = false;
     let conflictElement = null;
     let modalSession = null;
@@ -64,8 +65,11 @@ export function createEditorController(deps) {
     function captureActiveDraft(markDirty = true) {
         if (!activeDraft) return;
         const editor = getTiptapEditor();
-        activeDraft.title = sanitizeItemField('name', noteTitleInput?.value || 'Ohne Titel') || 'Ohne Titel';
-        activeDraft.content = sanitizeItemField('content', editor?.getHTML() || activeDraft.content || '');
+        const title = sanitizeItemField('name', noteTitleInput?.value || 'Ohne Titel') || 'Ohne Titel';
+        const content = sanitizeItemField('content', editor?.getHTML() ?? activeDraft.content ?? '');
+        if (title !== activeDraft.title || content !== activeDraft.content) activeDraft.requestId = '';
+        activeDraft.title = title;
+        activeDraft.content = content;
         if (markDirty) activeDraft.dirty = true;
         saveNoteDraft(activeDraft);
     }
@@ -148,12 +152,13 @@ export function createEditorController(deps) {
         } else {
             clearNoteDraft(activeDraft.itemId);
         }
-        setNoteSaveStatus(t('editor.saved'));
+        if (!changedWhileSaving) setNoteSaveStatus(t('editor.saved'));
         renderConflict();
     }
 
     async function performSave() {
-        if (!activeDraft || activeDraft.conflict || !activeDraft.dirty || saveInFlight) return;
+        if (textDraftState(activeDraft, savingDraft) !== 'dirty') return;
+        const draft = activeDraft;
         const itemId = activeDraft.itemId;
         const sentTitle = activeDraft.title;
         const sentContent = activeDraft.content;
@@ -163,7 +168,7 @@ export function createEditorController(deps) {
             return;
         }
 
-        saveInFlight = true;
+        savingDraft = draft;
         try {
             const result = await api('update', {
                 method: 'POST',
@@ -175,10 +180,13 @@ export function createEditorController(deps) {
                 })),
                 ...(activeDraft.requestId ? { idempotencyKey: activeDraft.requestId } : {}),
             });
+            if (activeDraft !== draft || draft.conflict) return;
             acceptSuccessfulSave(result.item, sentTitle, sentContent);
         } catch (error) {
-            if (!activeDraft || activeDraft.itemId !== itemId) return;
-            activeDraft.requestId = error.idempotencyKey || activeDraft.requestId || '';
+            if (activeDraft !== draft || draft.conflict) return;
+            if (draft.title === sentTitle && draft.content === sentContent) {
+                draft.requestId = error.idempotencyKey || draft.requestId || '';
+            }
             const current = error?.payload?.item;
             if (Number(error?.status) === 409 && current) {
                 updateCanonicalItem(current);
@@ -193,15 +201,15 @@ export function createEditorController(deps) {
                     activeDraft.baseRevision = Number(current.revision);
                     activeDraft.baseUpdatedAt = current.updated_at || '';
                     saveNoteDraft(activeDraft);
-                    window.setTimeout(() => void performSave(), 0);
+                    window.setTimeout(() => { if (activeDraft === draft) void performSave(); }, 0);
                     return;
                 }
 
                 activeDraft.requestId = '';
                 activeDraft.conflict = {
                     local: {
-                        title: sentTitle,
-                        content: sentContent,
+                        title: activeDraft.title,
+                        content: activeDraft.content,
                         updatedAt: new Date().toISOString(),
                     },
                     server: {
@@ -221,7 +229,7 @@ export function createEditorController(deps) {
             saveNoteDraft(activeDraft);
             setNoteSaveStatus(error?.isNetworkError ? 'Offline vorgemerkt' : '❌ Fehler beim Speichern');
         } finally {
-            saveInFlight = false;
+            if (savingDraft === draft) savingDraft = null;
         }
 
         if (activeDraft?.dirty && !activeDraft.conflict && Number(activeDraft.baseRevision) !== expectedRevision) {
@@ -238,6 +246,7 @@ export function createEditorController(deps) {
     }
 
     async function resolveWithLocalVersion() {
+        const draft = activeDraft;
         const conflict = activeDraft?.conflict;
         if (!activeDraft || !conflict) return;
         setNoteSaveStatus(t('editor.saving'), true);
@@ -252,11 +261,13 @@ export function createEditorController(deps) {
                 })),
                 ...(activeDraft.requestId ? { idempotencyKey: activeDraft.requestId } : {}),
             });
+            if (activeDraft !== draft || draft.conflict !== conflict) return;
             setEditorContent(conflict.local.title, conflict.local.content);
             activeDraft.title = conflict.local.title;
             activeDraft.content = conflict.local.content;
             acceptSuccessfulSave(result.item, conflict.local.title, conflict.local.content);
         } catch (error) {
+            if (activeDraft !== draft || draft.conflict !== conflict) return;
             activeDraft.requestId = error.idempotencyKey || activeDraft.requestId || '';
             if (Number(error?.status) === 409 && error.payload?.item) {
                 const current = error.payload.item;
@@ -369,12 +380,14 @@ export function createEditorController(deps) {
     async function openNoteEditor(item) {
         await closeNoteEditor();
         state.noteEditorId = item.id;
-        activeDraft = loadNoteDraft(item.id) || createDraft(item);
+        const draft = loadNoteDraft(item.id) || createDraft(item);
+        activeDraft = draft;
         if (noteTitleInput) noteTitleInput.value = activeDraft.title;
         if (noteEditorEl) noteEditorEl.hidden = false;
         appEl.classList.add('note-editor-open');
 
         const { Editor, StarterKit, Link, Underline, Highlight } = await waitForTipTap();
+        if (activeDraft !== draft) return;
         if (noteEditorBody) noteEditorBody.innerHTML = '';
         const editor = new Editor({
             element: noteEditorBody,
@@ -418,12 +431,14 @@ export function createEditorController(deps) {
     }
 
     async function closeNoteEditor() {
+        const draft = activeDraft;
         clearTimeout(getNoteSaveTimer());
         setNoteSaveTimer(null);
         if (activeDraft && !activeDraft.conflict) {
             captureActiveDraft(false);
             if (activeDraft.dirty) await performSave();
         }
+        if (activeDraft !== draft) return;
         destroyTipTap();
         activeDraft = null;
         state.noteEditorId = null;

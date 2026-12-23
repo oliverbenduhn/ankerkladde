@@ -19,6 +19,27 @@ async function secondContext(browser, pageA, date) {
   return { context, page };
 }
 
+test('Später Konflikt behält die neueste Tagesnotiz', async ({ page }) => {
+  await login(page);
+  await openJournalDate(page, '2032-06-08');
+  const release = Promise.withResolvers();
+  await page.route('**/api.php?action=journal_save', async route => {
+    await release.promise;
+    await route.fulfill({ status: 409, json: {
+      item: { id: 17, revision: 3, content: '<p>Extern geändert</p>' },
+    } });
+  });
+  const editor = page.locator('#journalEditorBody .tiptap');
+  const saving = page.waitForRequest(request => request.url().includes('action=journal_save'));
+  await editor.fill('Zwischenstand');
+  await saving;
+  await editor.fill('Letzte Eingabe');
+  release.resolve();
+  const local = page.locator('.journal-conflict-version-local');
+  await expect(local).toBeVisible();
+  expect(await local.textContent()).toContain('Letzte Eingabe');
+});
+
 test.describe('FLOW 12 — Tagesnotiz-Text revisionssicher (Issue #69)', () => {
   test('paralleles Erstanlegen zeigt eingebetteten Vergleich und Server-Version übernehmen', async ({ page, browser }, testInfo) => {
     const date = testInfo.project.name === 'mobile' ? '2032-05-14' : '2032-05-16';
