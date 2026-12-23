@@ -869,13 +869,37 @@ select:disabled,
     margin-inline: auto;
 }
 
+.barcode-page-app .barcode-page-header {
+    grid-template-columns: auto minmax(0, 1fr);
+}
+
+.barcode-page-header .app-title-group {
+    padding-inline-end: 0;
+}
+
 .barcode-page-main {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
     padding: var(--space-sm);
 }
 
-.barcode-hero {
-    grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.8fr);
-    gap: var(--space-lg);
+.barcode-inline-scanner {
+    grid-template-columns: minmax(0, 1fr);
+    max-height: none;
+    border: var(--rule-hair) solid var(--color-rule);
+    border-radius: var(--radius-card);
+    background: var(--color-paper-2);
+    box-shadow: none;
+    padding: var(--space-sm);
+}
+
+.barcode-inline-scanner .scanner-viewport {
+    width: min(100%, 32rem);
+    justify-self: center;
+}
+
+.barcode-inline-scanner .scanner-header > button {
+    flex-shrink: 0;
 }
 
 .barcode-empty-state,
