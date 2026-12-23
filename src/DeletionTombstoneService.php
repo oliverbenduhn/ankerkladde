@@ -11,6 +11,42 @@ final class DeletionTombstoneException extends RuntimeException
     }
 }
 
+// Only staged deletions can change state. Purged records may still own files
+// awaiting cleanup, but can never be restored, even if those files still exist.
+enum DeletionState: string
+{
+    case Staged = 'staged';
+    case Restored = 'restored';
+    case Purged = 'purged';
+
+    /**
+     * @param list<int> $itemIds
+     * @param list<int> $expectedItemIds
+     */
+    public function afterUndo(array $itemIds, array $expectedItemIds): self
+    {
+        if ($this === self::Purged) {
+            throw new DeletionTombstoneException('deletion_purged', ['item_ids' => $itemIds]);
+        }
+        if ($expectedItemIds !== []) {
+            sort($itemIds);
+            sort($expectedItemIds);
+            if ($itemIds !== $expectedItemIds) {
+                throw new DeletionTombstoneException('deletion_id_conflict');
+            }
+        }
+        return self::Restored;
+    }
+
+    public function afterFinalize(): self
+    {
+        return match ($this) {
+            self::Staged, self::Purged => self::Purged,
+            self::Restored => self::Restored,
+        };
+    }
+}
+
 /**
  * Owns the transaction boundary for reversible item deletion.
  *
@@ -113,7 +149,7 @@ final class DeletionTombstoneService
 
             return [
                 'deletion_id' => $deletionId,
-                'state' => 'staged',
+                'state' => DeletionState::Staged->value,
                 'items' => [[
                     'deleted_id' => $itemId,
                     'terminal_revision' => $terminalRevision,
@@ -247,7 +283,7 @@ final class DeletionTombstoneService
 
             return [
                 'deletion_id' => $deletionId,
-                'state' => 'staged',
+                'state' => DeletionState::Staged->value,
                 'items' => $deletedItems,
             ];
         } catch (Throwable $error) {
@@ -257,7 +293,7 @@ final class DeletionTombstoneService
     }
 
     /**
-     * @param list<int> $expectedItemIds Identifies an offline undo whose stage request lost the race.
+     * @param list<int> $expectedItemIds Optional complete set, required for an early offline undo.
      * @return array{deletion_id: string, state: string, item_ids: list<int>}
      */
     public function undo(int $userId, string $deletionId, array $expectedItemIds): array
@@ -280,20 +316,18 @@ final class DeletionTombstoneService
                 throw new DeletionTombstoneException('deletion_not_found');
             }
 
-            $state = (string) $tombstone['state'];
+            $state = DeletionState::from($tombstone['state']);
             $itemIds = array_map(
                 static fn(mixed $itemId): int => (int) $itemId,
                 $this->decodeJsonArray((string) $tombstone['item_ids_json'])
             );
 
-            if ($state === 'purged') {
-                throw new DeletionTombstoneException('deletion_purged', ['item_ids' => $itemIds]);
-            }
-            if ($state === 'restored') {
+            $target = $state->afterUndo($itemIds, $expectedItemIds);
+            if ($state === $target) {
                 $this->commit();
                 return [
                     'deletion_id' => $deletionId,
-                    'state' => 'restored',
+                    'state' => $target->value,
                     'item_ids' => $itemIds,
                 ];
             }
@@ -333,15 +367,7 @@ final class DeletionTombstoneService
                 }
             }
 
-            $updateStmt = $this->db->prepare(
-                "UPDATE deletion_tombstones
-                 SET state = 'restored', restored_at = CURRENT_TIMESTAMP
-                 WHERE user_id = :user_id AND deletion_id = :deletion_id AND state = 'staged'"
-            );
-            $updateStmt->execute([':user_id' => $userId, ':deletion_id' => $deletionId]);
-            if ($updateStmt->rowCount() !== 1) {
-                throw new DeletionTombstoneException('deletion_state_conflict');
-            }
+            $this->finishStage($userId, $deletionId, $target);
 
             // The live rows now contain the exact restored data. The compact
             // parent marker is sufficient for retries; dropping the payload
@@ -356,12 +382,29 @@ final class DeletionTombstoneService
 
             return [
                 'deletion_id' => $deletionId,
-                'state' => 'restored',
+                'state' => $target->value,
                 'item_ids' => $itemIds,
             ];
         } catch (Throwable $error) {
             $this->rollBackIfActive();
             throw $error;
+        }
+    }
+
+    private function finishStage(int $userId, string $deletionId, DeletionState $target): void
+    {
+        $timestamp = match ($target) {
+            DeletionState::Restored => 'restored_at',
+            DeletionState::Purged => 'purged_at',
+            DeletionState::Staged => throw new LogicException('Expected terminal deletion state'),
+        };
+        $stmt = $this->db->prepare(
+            "UPDATE deletion_tombstones SET state = :target, $timestamp = CURRENT_TIMESTAMP
+             WHERE user_id = :user_id AND deletion_id = :deletion_id AND state = 'staged'"
+        );
+        $stmt->execute([':target' => $target->value, ':user_id' => $userId, ':deletion_id' => $deletionId]);
+        if ($stmt->rowCount() !== 1) {
+            throw new DeletionTombstoneException('deletion_state_conflict');
         }
     }
 
@@ -413,27 +456,20 @@ final class DeletionTombstoneService
                 static fn(mixed $itemId): int => (int) $itemId,
                 $this->decodeJsonArray((string) $tombstone['item_ids_json'])
             );
-            $state = (string) $tombstone['state'];
-            if ($state === 'restored') {
+            $state = DeletionState::from($tombstone['state']);
+            $target = $state->afterFinalize();
+            if ($target === DeletionState::Restored) {
                 $this->commit();
                 return [
                     'deletion_id' => $deletionId,
-                    'state' => 'restored',
+                    'state' => $target->value,
                     'item_ids' => $itemIds,
                     'cleanup_pending' => false,
                 ];
             }
 
-            if ($state === 'staged') {
-                $purgeStmt = $this->db->prepare(
-                    "UPDATE deletion_tombstones
-                     SET state = 'purged', purged_at = CURRENT_TIMESTAMP
-                     WHERE user_id = :user_id AND deletion_id = :deletion_id AND state = 'staged'"
-                );
-                $purgeStmt->execute([':user_id' => $userId, ':deletion_id' => $deletionId]);
-                if ($purgeStmt->rowCount() !== 1) {
-                    throw new DeletionTombstoneException('deletion_state_conflict');
-                }
+            if ($state !== $target) {
+                $this->finishStage($userId, $deletionId, $target);
             }
 
             $releaseCategoryStmt = $this->db->prepare(
@@ -463,7 +499,7 @@ final class DeletionTombstoneService
             $this->db->afterCommit(fn() => $this->finalize($userId, $deletionId));
             return [
                 'deletion_id' => $deletionId,
-                'state' => 'purged',
+                'state' => $target->value,
                 'item_ids' => $itemIds,
                 'cleanup_pending' => true,
             ];
@@ -512,7 +548,7 @@ final class DeletionTombstoneService
 
         return [
             'deletion_id' => $deletionId,
-            'state' => 'purged',
+            'state' => $target->value,
             'item_ids' => $itemIds,
             'cleanup_pending' => $cleanupPending,
         ];

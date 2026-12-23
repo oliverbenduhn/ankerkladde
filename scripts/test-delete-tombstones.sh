@@ -272,11 +272,21 @@ php -r '
     }
 ' "$CLEAR_BODY" "$CLEAR_DELETION_ID" || fail "Clear-Antwort ist nicht kanonisch."
 
+PARTIAL_BODY="$TMP_DIR/partial-undo.json"
+PARTIAL_STATUS="$(api_post undo_delete partial-undo-request "$PARTIAL_BODY" \
+    --data-urlencode "deletion_id=$CLEAR_DELETION_ID" \
+    --data-urlencode "item_ids[]=$CLEAR_ITEM_A")"
+[[ "$PARTIAL_STATUS" == "409" ]] || fail "Unvollständiges Batch-Undo lieferte HTTP $PARTIAL_STATUS statt 409."
+grep -q '"error_key":"error.deletion_id_conflict"' "$PARTIAL_BODY" || fail "Falscher Konflikt beim Batch-Undo."
+api_get "action=list&category_id=$CATEGORY_ID" | php -r '
+    $items = json_decode(stream_get_contents(STDIN), true, 512, JSON_THROW_ON_ERROR)["items"];
+    if (array_intersect(array_column($items, "id"), [$argv[1], $argv[2]])) exit(1);
+' "$CLEAR_ITEM_A" "$CLEAR_ITEM_B" || fail "Unvollständiges Undo hat Einträge wiederhergestellt."
+
 CLEAR_UNDO_BODY="$TMP_DIR/clear-undo.json"
 CLEAR_UNDO_STATUS="$(api_post undo_delete clear-undo-request "$CLEAR_UNDO_BODY" \
     --data-urlencode "deletion_id=$CLEAR_DELETION_ID" \
-    --data-urlencode "item_ids[]=$CLEAR_ITEM_A" \
-    --data-urlencode "item_ids[]=$CLEAR_ITEM_B")"
+    --data-urlencode "item_ids=[$CLEAR_ITEM_B,$CLEAR_ITEM_A]")"
 [[ "$CLEAR_UNDO_STATUS" == "200" ]] || fail "Batch-Undo lieferte HTTP $CLEAR_UNDO_STATUS."
 php -r '
     $payload = json_decode(file_get_contents($argv[1]), true);
@@ -352,6 +362,15 @@ IMAGE_RESTORED_REVISION="$(php -r '
     }
     echo (int) $item["revision"];
 ' "$IMAGE_UNDO_BODY" "$IMAGE_ITEM_ID")" || fail "Bild-Undo stellte Attachment nicht exakt wieder her."
+LATE_FINALIZE_BODY="$TMP_DIR/late-image-finalize.json"
+LATE_FINALIZE_STATUS="$(api_post finalize_delete late-image-finalize-request "$LATE_FINALIZE_BODY" \
+    --data-urlencode "deletion_id=$IMAGE_DELETE_ID")"
+[[ "$LATE_FINALIZE_STATUS" == "200" ]] || fail "Verspätetes Finalize lieferte HTTP $LATE_FINALIZE_STATUS."
+php -r '
+    $result = json_decode(file_get_contents($argv[1]), true, 512, JSON_THROW_ON_ERROR);
+    if ($result["deletion_state"] !== "restored" || $result["purged"] !== 0 || $result["cleanup_pending"] !== 0) exit(1);
+' "$LATE_FINALIZE_BODY" || fail "Verspätetes Finalize darf kein wiederhergestelltes Bild bereinigen."
+[[ -f "$IMAGE_THUMB_PATH" ]] || fail "Verspätetes Finalize löschte das wiederhergestellte Thumbnail."
 curl -fsS -H "X-Api-Key: $API_KEY" \
     "http://127.0.0.1:$PORT/media.php?item_id=$IMAGE_ITEM_ID" \
     -o "$TMP_DIR/restored-image.png" \

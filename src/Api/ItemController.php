@@ -317,6 +317,13 @@ function handleItemApiAction(PDO $db, int $userId, string $action): never
             try {
                 $undone = (new DeletionTombstoneService($db))->undo($userId, $deletionId, $itemIds);
             } catch (DeletionTombstoneException $error) {
+                if ($error->reason === 'deletion_id_conflict') {
+                    respond(409, [
+                        'error' => 'Die angegebenen Einträge passen nicht zum Löschvorgang.',
+                        'error_key' => 'error.deletion_id_conflict',
+                        'deletion_id' => $deletionId,
+                    ]);
+                }
                 if ($error->reason === 'deletion_purged') {
                     respond(410, [
                         'error' => 'Dieser Löschvorgang wurde bereits endgültig bereinigt.',
